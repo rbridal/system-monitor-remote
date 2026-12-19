@@ -12,6 +12,7 @@ import yaml
 from paho.mqtt.client import CallbackAPIVersion, Client
 
 SIZES_GB = (1, 2, 4, 8, 16, 32)
+POWER_SUPPLY = Path("/sys/class/power_supply")
 
 
 def _load(path: Path) -> dict:
@@ -66,6 +67,62 @@ def _memory_gb() -> int:
     return min(SIZES_GB, key=lambda size: abs(size - gb))
 
 
+def _read_sysfs(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _power(root: Path | None = None) -> dict:
+    """Read AC and battery state from Linux power_supply sysfs."""
+    base = POWER_SUPPLY if root is None else root
+    try:
+        supplies = sorted(base.iterdir())
+    except OSError:
+        return {}
+
+    mains_seen = False
+    ac_online = False
+    battery: Path | None = None
+    for supply in supplies:
+        try:
+            if not supply.is_dir():
+                continue
+        except OSError:
+            continue
+        kind = _read_sysfs(supply / "type")
+        if kind == "Mains":
+            mains_seen = True
+            if _read_sysfs(supply / "online") == "1":
+                ac_online = True
+        elif kind == "Battery" and battery is None:
+            if _read_sysfs(supply / "present") == "0":
+                continue
+            battery = supply
+
+    power: dict = {}
+    if mains_seen:
+        power["ac_online"] = ac_online
+    if battery is not None:
+        capacity = _read_sysfs(battery / "capacity")
+        if capacity is not None:
+            try:
+                power["battery_percent"] = int(capacity)
+            except ValueError:
+                pass
+        status = _read_sysfs(battery / "status")
+        if status:
+            power["battery_status"] = status
+        raw_power = _read_sysfs(battery / "power_now")
+        if raw_power is not None:
+            try:
+                power["battery_power_w"] = round(int(raw_power) / 1_000_000, 2)
+            except ValueError:
+                pass
+    return power
+
+
 def _hardware(cfg: dict) -> str:
     override = str(cfg.get("hardware") or "").strip()
     if override:
@@ -87,7 +144,7 @@ def snapshot(cfg: dict) -> dict:
     mem = psutil.virtual_memory()
     load1, load5, load15 = psutil.getloadavg()
     boot = datetime.fromtimestamp(psutil.boot_time(), timezone.utc).isoformat()
-    return {
+    data = {
         "device_id": cfg["device_id"],
         "device_name": cfg.get("device_name") or cfg["device_id"],
         "hostname": socket.gethostname(),
@@ -104,6 +161,10 @@ def snapshot(cfg: dict) -> dict:
         "ipv4": _ipv4(),
         "fans": _fans(),
     }
+    power = _power()
+    if power:
+        data["power"] = power
+    return data
 
 
 def main() -> None:

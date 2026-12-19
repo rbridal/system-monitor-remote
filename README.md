@@ -10,6 +10,7 @@ Publishes the sensors enabled on the DELROBCO System Monitor integrations:
 - uptime (boot time)
 - IPv4 address per non-loopback interface
 - fan speed, when the kernel exposes one (`pwmfan` on the Pi HATs)
+- AC online, battery percent, battery status, and battery power (watts) on hosts with Linux `power_supply` Mains/Battery entries (laptops such as Surface). Hosts with no such supplies omit the `power` object.
 
 Pair with [ha-system-monitor-remote](https://github.com/rbridal/ha-system-monitor-remote).
 
